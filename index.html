@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#ef4444">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Control Tensión">
+<title>Control de Tensión</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="manifest" href="#" id="manifest-placeholder">
+<style>
+* { -webkit-tap-highlight-color: transparent; }
+body {
+overscroll-behavior: none;
+-webkit-user-select: none;
+user-select: none;
+}
+input, textarea {
+-webkit-user-select: text;
+user-select: text;
+}
+.safe-area-top { padding-top: env(safe-area-inset-top); }
+.safe-area-bottom { padding-bottom: env(safe-area-inset-bottom); }
+</style>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-indigo-100">
+<div id="app"></div>
+
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+
+<script type="module">
+// Manifest dinámico para PWA
+const manifest = {
+name: "Control de Tensión Arterial",
+short_name: "Tensión",
+description: "Monitorea tu tensión arterial con IA",
+start_url: ".",
+display: "standalone",
+background_color: "#ffffff",
+theme_color: "#ef4444",
+orientation: "portrait",
+icons: [
+{
+src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect fill='%23ef4444' width='100' height='100'/%3E%3Ctext x='50' y='70' font-size='60' text-anchor='middle' fill='white'%3E❤️%3C/text%3E%3C/svg%3E",
+sizes: "192x192",
+type: "image/svg+xml"
+},
+{
+src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect fill='%23ef4444' width='100' height='100'/%3E%3Ctext x='50' y='70' font-size='60' text-anchor='middle' fill='white'%3E❤️%3C/text%3E%3C/svg%3E",
+sizes: "512x512",
+type: "image/svg+xml"
+}
+]
+};
+
+const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+const manifestURL = URL.createObjectURL(manifestBlob);
+document.getElementById('manifest-placeholder').setAttribute('href', manifestURL);
+
+// Service Worker para PWA
+if ('serviceWorker' in navigator) {
+const swCode = `
+self.addEventListener('install', (e) => {
+self.skipWaiting();
+});
+self.addEventListener('activate', (e) => {
+self.clients.claim();
+});
+`;
+const swBlob = new Blob([swCode], { type: 'application/javascript' });
+const swURL = URL.createObjectURL(swBlob);
+navigator.serviceWorker.register(swURL);
+}
+
+// App React
+const { createElement: h, useState, useEffect } = React;
+
+const App = () => {
+const [readings, setReadings] = useState([]);
+const [systolic, setSystolic] = useState('');
+const [diastolic, setDiastolic] = useState('');
+const [pulse, setPulse] = useState('');
+const [alarms, setAlarms] = useState([]);
+const [newAlarmTime, setNewAlarmTime] = useState('');
+const [activeTab, setActiveTab] = useState('registro');
+const [chatMessages, setChatMessages] = useState([]);
+const [userMessage, setUserMessage] = useState('');
+const [isLoading, setIsLoading] = useState(false);
+const [showInstallPrompt, setShowInstallPrompt] = useState(false);
+const [deferredPrompt, setDeferredPrompt] = useState(null);
+
+useEffect(() => {
+loadData();
+
+// Detectar si la app es instalable
+window.addEventListener('beforeinstallprompt', (e) => {
+e.preventDefault();
+setDeferredPrompt(e);
+setShowInstallPrompt(true);
+});
+
+// Detectar si ya está instalada
+if (window.matchMedia('(display-mode: standalone)').matches) {
+setShowInstallPrompt(false);
+}
+}, []);
+
+const loadData = async () => {
+try {
+const readingsData = await window.storage.get('bp-readings');
+const alarmsData = await window.storage.get('bp-alarms');
+
+if (readingsData) setReadings(JSON.parse(readingsData.value));
+if (alarmsData) setAlarms(JSON.parse(alarmsData.value));
+} catch (error) {
+console.log('Iniciando con datos nuevos');
+}
+};
+
+const saveReadings = async (newReadings) => {
+await window.storage.set('bp-readings', JSON.stringify(newReadings));
+};
+
+const saveAlarms = async (newAlarms) => {
+await window.storage.set('bp-alarms', JSON.stringify(newAlarms));
+};
+
+const installApp = async () => {
+if (!deferredPrompt) return;
+deferredPrompt.prompt();
+const { outcome } = await deferredPrompt.userChoice;
+if (outcome === 'accepted') {
+setShowInstallPrompt(false);
+}
+setDeferredPrompt(null);
+};
+
+const addReading = async () => {
+if (!systolic || !diastolic) {
+alert('Por favor ingresa al menos la presión sistólica y diastólica');
+return;
+}
+
+const newReading = {
+id: Date.now(),
+systolic: parseInt(systolic),
+diastolic: parseInt(diastolic),
+pulse: pulse ? parseInt(pulse) : null,
+date: new Date().toISOString(),
+category: getCategory(parseInt(systolic), parseInt(diastolic))
+};
+
+const updatedReadings = [newReading, ...readings];
+setReadings(updatedReadings);
+await saveReadings(updatedReadings);
+
+setSystolic('');
+setDiastolic('');
+setPulse('');
+};
+
+const deleteReading = async (id) => {
+const updatedReadings = readings.filter(r => r.id !== id);
+setReadings(updatedReadings);
+await saveReadings(updatedReadings);
+};
+
+const getCategory = (sys, dia) => {
+if (sys < 120 && dia < 80) return { name: 'Normal', color: 'bg-green-500' };
+if (sys < 130 && dia < 80) return { name: 'Elevada', color: 'bg-yellow-500' };
+if (sys < 140 || dia < 90) return { name: 'Hipertensión 1', color: 'bg-orange-500' };
+if (sys < 180 || dia < 120) return { name: 'Hipertensión 2', color: 'bg-red-500' };
+return { name: 'Crisis', color: 'bg-purple-700' };
+};
+
+const playAlarmSound = () => {
+const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+const playTone = (frequency, startTime, duration) => {
+const oscillator = audioContext.createOscillator();
+const gainNode = audioContext.createGain();
+
+oscillator.connect(gainNode);
+gainNode.connect(audioContext.destination);
+
+oscillator.frequency.value = frequency;
+oscillator.type = 'sine';
+
+gainNode.gain.setValueAtTime(0, startTime);
+gainNode.gain.linearRampToValueAtTime(0.3, startTime + 0.01);
+gainNode.gain.linearRampToValueAtTime(0, startTime + duration);
+
+oscillator.start(startTime);
+oscillator.stop(startTime + duration);
+};
+
+const now = audioContext.currentTime;
+playTone(523.25, now, 0.15);
+playTone(659.25, now + 0.15, 0.15);
+playTone(783.99, now + 0.3, 0.2);
+playTone(659.25, now + 0.5, 0.15);
+playTone(523.25, now + 0.65, 0.15);
+playTone(659.25, now + 0.8, 0.15);
+playTone(783.99, now + 0.95, 0.3);
+};
+
+const scheduleNotification = (time) => {
+if ('Notification' in window && Notification.permission === 'default') {
+Notification.requestPermission();
+}
+
+if ('Notification' in window && Notification.permission === 'granted') {
+const [hours, minutes] = time.split(':');
+const now = new Date();
+const scheduledTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes);
+
+if (scheduledTime < now) {
+scheduledTime.setDate(scheduledTime.getDate() + 1);
+}
+
+const timeout = scheduledTime - now;
+setTimeout(() => {
+playAlarmSound();
+new Notification('Recordatorio de Tensión', {
+body: '¡Es hora de medir tu tensión arterial!',
+icon: '❤️',
+vibrate: [200, 100, 200, 100, 200],
+tag: 'blood-pressure-reminder',
+requireInteraction: true
+});
+}, timeout);
+}
+};
+
+const addAlarm = async () => {
+if (!newAlarmTime) return;
+
+const newAlarm = {
+id: Date.now(),
+time: newAlarmTime,
+enabled: true
+};
+
+const updatedAlarms = [...alarms, newAlarm];
+setAlarms(updatedAlarms);
+await saveAlarms(updatedAlarms);
+setNewAlarmTime('');
+
+scheduleNotification(newAlarmTime);
+alert('✅ Alarma configurada correctamente');
+};
+
+const toggleAlarm = async (id) => {
+const updatedAlarms = alarms.map(a =>
+a.id === id ? { ...a, enabled: !a.enabled } : a
+);
+setAlarms(updatedAlarms);
+await saveAlarms(updatedAlarms);
+
+const alarm = updatedAlarms.find(a => a.id === id);
+if (alarm && alarm.enabled) {
+scheduleNotification(alarm.time);
+}
+};
+
+const deleteAlarm = async (id) => {
+const updatedAlarms = alarms.filter(a => a.id !== id);
+setAlarms(updatedAlarms);
+await saveAlarms(updatedAlarms);
+};
+
+const sendMessageToAI = async () => {
+if (!userMessage.trim()) return;
+
+const newMessage = { role: 'user', content: userMessage };
+setChatMessages([...chatMessages, newMessage]);
+setUserMessage('');
+setIsLoading(true);
+
+try {
+const context = readings.length > 0
+? `Historial reciente: ${readings.slice(0, 5).map(r =>
+`${r.systolic}/${r.diastolic} mmHg (${new Date(r.date).toLocaleDateString()})`
+).join(', ')}`
+: 'Sin registros previos';
+
+const response = await fetch('https://api.anthropic.com/v1/messages', {
+method: 'POST',
+headers: {
+'Content-Type': 'application/json',
+},
+body: JSON.stringify({
+model: 'claude-sonnet-4-20250514',
+max_tokens: 1000,
+messages: [
+...chatMessages,
+{
+role: 'user',
+content: `Eres un asistente médico especializado en tensión arterial. ${context}.
+
+Usuario pregunta: ${userMessage}
+
+Responde de forma clara, amable y profesional. Si los valores son preocupantes, recomienda consultar con un médico. No des diagnósticos definitivos.`
+}
+]
+})
+});
+
+const data = await response.json();
+const aiResponse = data.content[0].text;
+
+setChatMessages(prev => [...prev, newMessage, { role: 'assistant', content: aiResponse }]);
+} catch (error) {
+setChatMessages(prev => [...prev, newMessage, {
+role: 'assistant',
+content: 'Lo siento, hubo un error al conectar con la IA. Por favor, intenta de nuevo.'
+}]);
+}
+
+setIsLoading(false);
+};
+
+const getAverages = () => {
+if (readings.length === 0) return null;
+const recent = readings.slice(0, 7);
+const avgSys = Math.round(recent.reduce((a, b) => a + b.systolic, 0) / recent.length);
+const avgDia = Math.round(recent.reduce((a, b) => a + b.diastolic, 0) / recent.length);
+return { avgSys, avgDia };
+};
+
+const averages = getAverages();
+
+return h('div', { className: 'min-h-screen pb-20 safe-area-top' },
+// Banner de instalación
+showInstallPrompt && h('div', { className: 'fixed top-0 left-0 right-0 bg-gradient-to-r from-purple-600 to-blue-600 text-white p-3 z-50 flex items-center justify-between shadow-lg' },
+h('div', { className: 'flex-1' },
+h('p', { className: 'font-semibold text-sm' }, '📱 Instala la app'),
+h('p', { className: 'text-xs opacity-90' }, 'Acceso rápido desde tu pantalla')
+),
+h('button', {
+onClick: installApp,
+className: 'bg-white text-purple-600 px-4 py-2 rounded-lg font-bold text-sm'
+}, 'Instalar'),
+h('button', {
+onClick: () => setShowInstallPrompt(false),
+className: 'ml-2 text-white text-2xl'
+}, '×')
+),
+
+// Header
+h('div', { className: `bg-gradient-to-r from-red-500 to-pink-600 p-4 text-white ${showInstallPrompt ? 'mt-16' : ''}` },
+h('div', { className: 'flex items-center gap-3' },
+h('div', { className: 'text-3xl' }, '❤️'),
+h('div', null,
+h('h1', { className: 'text-2xl font-bold' }, 'Control de Tensión'),
+h('p', { className: 'text-sm text-red-100' }, 'Monitorea tu salud')
+)
+)
+),
+
+// Tabs
+h('div', { className: 'flex bg-white shadow-md sticky top-0 z-40' },
+['registro', 'alarmas', 'historial', 'ia'].map(tab =>
+h('button', {
+key: tab,
+onClick: () => setActiveTab(tab),
+className: `flex-1 py-3 px-2 text-xs font-semibold transition ${
+activeTab === tab
+? 'bg-blue-50 text-blue-600 border-b-2 border-blue-600'
+: 'text-gray-600'
+}`
+}, tab === 'registro' ? '➕ Registro' : tab === 'alarmas' ? '🔔 Alarmas' : tab === 'historial' ? '📊 Historial' : '🤖 IA')
+)
+),
+
+// Content
+h('div', { className: 'p-4' },
+// Tab Registro
+activeTab === 'registro' && h('div', { className: 'space-y-4' },
+h('div', { className: 'bg-white rounded-xl p-4 shadow-md' },
+h('h3', { className: 'font-bold text-lg mb-3' }, 'Nueva Medición'),
+h('div', { className: 'space-y-3' },
+['Sistólica', 'Diastólica', 'Pulso'].map((label, i) =>
+h('div', { key: label },
+h('label', { className: 'block text-sm font-medium text-gray-700 mb-1' },
+label + (i === 2 ? ' (opcional)' : ' (mmHg)')
+),
+h('input', {
+type: 'number',
+inputMode: 'numeric',
+value: i === 0 ? systolic : i === 1 ? diastolic : pulse,
+onChange: (e) => i === 0 ? setSystolic(e.target.value) : i === 1 ? setDiastolic(e.target.value) : setPulse(e.target.value),
+placeholder: i === 0 ? '120' : i === 1 ? '80' : '70',
+className: 'w-full px-4 py-3 text-lg border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent'
+})
+)
+)
+),
+h('button', {
+onClick: addReading,
+className: 'mt-4 w-full bg-gradient-to-r from-blue-500 to-blue-600 text-white py-4 rounded-xl font-bold text-lg shadow-lg active:scale-95 transition'
+}, '✅ Guardar Medición')
+),
+
+averages && h('div', { className: 'bg-gradient-to-r from-green-50 to-emerald-50 rounded-xl p-4 shadow-md' },
+h('h3', { className: 'font-semibold text-sm mb-1 text-green-900' }, 'Promedio últimos 7 días'),
+h('p', { className: 'text-3xl font-bold text-green-700' },
+`${averages.avgSys}/${averages.avgDia} `,
+h('span', { className: 'text-base' }, 'mmHg')
+)
+)
+),
+
+// Tab Alarmas
+activeTab === 'alarmas' && h('div', { className: 'space-y-4' },
+h('div', { className: 'bg-white rounded-xl p-4 shadow-md' },
+h('h3', { className: 'font-bold text-lg mb-3' }, 'Nueva Alarma'),
+h('div', { className: 'flex gap-2' },
+h('input', {
+type: 'time',
+value: newAlarmTime,
+onChange: (e) => setNewAlarmTime(e.target.value),
+className: 'flex-1 px-4 py-3 text-lg border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-yellow-500'
+}),
+h('button', {
+onClick: addAlarm,
+className: 'bg-yellow-500 text-white px-6 py-3 rounded-lg font-bold active:scale-95 transition'
+}, '⏰')
+),
+h('p', { className: 'text-xs text-gray-600 mt-2' }, '🔔 Incluye sonido y vibración')
+),
+
+h('div', { className: 'space-y-3' },
+alarms.length === 0
+? h('p', { className: 'text-center text-gray-500 py-8 bg-white rounded-xl' }, 'No hay alarmas')
+: alarms.map(alarm =>
+h('div', { key: alarm.id, className: 'flex items-center justify-between bg-white p-4 rounded-xl shadow-md' },
+h('div', { className: 'flex items-center gap-3' },
+h('span', { className: 'text-2xl' }, '⏰'),
+h('span', { className: 'text-xl font-bold' }, alarm.time)
+),
+h('div', { className: 'flex gap-2' },
+h('button', {
+onClick: () => toggleAlarm(alarm.id),
+className: `p-3 rounded-lg transition active:scale-95 ${
+alarm.enabled ? 'bg-green-500 text-white' : 'bg-gray-300 text-gray-600'
+}`
+}, alarm.enabled ? '🔔' : '🔕'),
+h('button', {
+onClick: () => deleteAlarm(alarm.id),
+className: 'p-3 bg-red-500 text-white rounded-lg active:scale-95 transition'
+}, '🗑️')
+)
+)
+)
+)
+),
+
+// Tab Historial
+activeTab === 'historial' && h('div', { className: 'space-y-3' },
+readings.length === 0
+? h('p', { className: 'text-center text-gray-500 py-8 bg-white rounded-xl' }, 'No hay mediciones')
+: readings.map(reading =>
+h('div', { key: reading.id, className: 'bg-white p-4 rounded-xl shadow-md' },
+h('div', { className: 'flex items-center justify-between' },
+h('div', { className: 'flex-1' },
+h('div', { className: 'flex items-center gap-2 mb-2' },
+h('span', { className: 'text-2xl font-bold' }, `${reading.systolic}/${reading.diastolic}`),
+h('span', { className: `${reading.category.color} text-white px-2 py-1 rounded-full text-xs font-bold` }, reading.category.name)
+),
+h('div', { className: 'text-sm text-gray-600' },
+new Date(reading.date).toLocaleString('es-ES'),
+reading.pulse && ` • 💓 ${reading.pulse} bpm`
+)
+),
+h('button', {
+onClick: () => deleteReading(reading.id),
+className: 'text-red-500 text-xl active:scale-95 transition'
+}, '🗑️')
+)
+)
+)
+),
+
+// Tab IA
+activeTab === 'ia' && h('div', { className: 'flex flex-col h-[calc(100vh-280px)]' },
+h('div', { className: 'flex-1 overflow-y-auto space-y-3 mb-4 bg-white rounded-xl p-4 shadow-md' },
+chatMessages.length === 0
+? h('div', { className: 'text-center text-gray-500 py-8' },
+h('div', { className: 'text-5xl mb-3' }, '🤖'),
+h('p', { className: 'font-semibold' }, 'Pregúntame sobre tu tensión'),
+h('p', { className: 'text-sm mt-2' }, '¿Mis valores son normales?')
+)
+: chatMessages.map((msg, idx) =>
+h('div', {
+key: idx,
+className: `p-3 rounded-xl ${
+msg.role === 'user'
+? 'bg-blue-500 text-white ml-auto max-w-[85%]'
+: 'bg-gray-100 text-gray-800 mr-auto max-w-[85%]'
+}`
+}, msg.content)
+),
+isLoading && h('div', { className: 'bg-gray-100 p-3 rounded-xl mr-auto flex gap-2' },
+[0, 1, 2].map(i => h('div', { key: i, className: 'w-2 h-2 bg-gray-400 rounded-full animate-bounce', style: { animationDelay: `${i * 100}ms` } }))
+)
+),
+h('div', { className: 'flex gap-2' },
+h('input', {
+type: 'text',
+value: userMessage,
+onChange: (e) => setUserMessage(e.target.value),
+onKeyPress: (e) => e.key === 'Enter' && sendMessageToAI(),
+placeholder: 'Escribe tu pregunta...',
+className: 'flex-1 px-4 py-3 border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 text-base'
+}),
+h('button', {
+onClick: sendMessageToAI,
+disabled: isLoading,
+className: 'bg-blue-500 text-white px-5 py-3 rounded-xl font-bold active:scale-95 transition disabled:bg-gray-400 text-xl'
+}, '📤')
+)
+)
+),
+
+// Footer
+h('div', { className: 'fixed bottom-0 left-0 right-0 bg-white border-t p-3 text-center text-xs text-gray-600 safe-area-bottom' },
+h('p', null, '⚠️ Solo para seguimiento personal. Consulta con tu médico.')
+)
+);
+};
+
+ReactDOM.render(h(App), document.getElementById('app'));
+</script>
+</body>
+</html>
